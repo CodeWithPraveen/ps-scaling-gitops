@@ -1,0 +1,110 @@
+# TrafficSplit for gradual migration between clusters
+# This example shows how to gradually shift traffic from production to DR cluster
+# Useful for:
+# - Blue-green deployments across clusters
+# - Canary releases in multi-cluster setup
+# - Gradual migration scenarios
+
+---
+apiVersion: split.smi-spec.io/v1alpha2
+kind: TrafficSplit
+metadata:
+  name: backend-api-split
+  namespace: backend
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  # The root service that clients call
+  service: backend-api
+  
+  # Backend services with traffic weights
+  # Weights are relative (900:100 = 90%:10%)
+  backends:
+    # Local service in production cluster
+    - service: backend-api
+      weight: 900  # 90% of traffic
+    
+    # Mirrored service from DR cluster
+    - service: backend-api-dr-cluster
+      weight: 100  # 10% of traffic
+---
+# Example: 50/50 split for testing
+apiVersion: split.smi-spec.io/v1alpha2
+kind: TrafficSplit
+metadata:
+  name: ecommerce-frontend-split-50-50
+  namespace: ecommerce
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    # Disabled by default - enable when testing
+    argocd.argoproj.io/sync-options: "Prune=false"
+spec:
+  service: ecommerce-frontend
+  backends:
+    - service: ecommerce-frontend
+      weight: 500  # 50% local
+    - service: ecommerce-frontend-dr-cluster
+      weight: 500  # 50% remote
+---
+# Example: Full cutover to DR cluster
+apiVersion: split.smi-spec.io/v1alpha2
+kind: TrafficSplit
+metadata:
+  name: backend-api-split-full-dr
+  namespace: backend
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    # Disabled by default - use during DR scenario
+    argocd.argoproj.io/sync-options: "Prune=false"
+spec:
+  service: backend-api
+  backends:
+    - service: backend-api
+      weight: 0    # 0% local (production down)
+    - service: backend-api-dr-cluster
+      weight: 1000 # 100% to DR cluster
+---
+# ConfigMap with traffic split strategies
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traffic-split-strategies
+  namespace: linkerd-multicluster
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  strategies.yaml: |
+    # Traffic Split Strategies for Multi-Cluster
+    
+    ## Gradual Migration (Recommended)
+    Phase 1: 90% production, 10% DR (validate)
+    Phase 2: 70% production, 30% DR (expand testing)
+    Phase 3: 50% production, 50% DR (equal split)
+    Phase 4: 30% production, 70% DR (prepare cutover)
+    Phase 5: 0% production, 100% DR (complete)
+    
+    ## Canary Release
+    Phase 1: 95% stable, 5% canary
+    Phase 2: 90% stable, 10% canary
+    Phase 3: 80% stable, 20% canary
+    Phase 4: 50% stable, 50% canary
+    Phase 5: 0% stable, 100% canary
+    
+    ## Disaster Recovery
+    Normal: 100% production, 0% DR
+    DR Event: 0% production, 100% DR
+    Recovery: Reverse the weights gradually
+    
+    ## A/B Testing
+    Variant A: 50% to cluster A
+    Variant B: 50% to cluster B
+    Analyze metrics and choose winner
+  
+  rollout-schedule.yaml: |
+    # Example Rollout Schedule
+    
+    Week 1: Deploy to DR, 90/10 split
+    Week 2: Monitor metrics, 70/30 split
+    Week 3: Expand to 50/50 if metrics good
+    Week 4: Final cutover to 100% DR
+    Week 5: Decommission production cluster

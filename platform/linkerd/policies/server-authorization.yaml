@@ -1,0 +1,208 @@
+# Server and ServerAuthorization policies for zero-trust security
+# These policies control which services can communicate across clusters
+
+---
+# Server resource defines a logical server (port + protocol)
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: backend-api-server
+  namespace: backend
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  # Pod selector for the backend API
+  podSelector:
+    matchLabels:
+      app: backend-api
+  
+  # Port that this server listens on
+  port: http
+  
+  # Protocol
+  proxyProtocol: HTTP/2
+---
+# Authorization policy: Allow frontend to call backend API
+apiVersion: policy.linkerd.io/v1alpha1
+kind: ServerAuthorization
+metadata:
+  name: frontend-to-backend
+  namespace: backend
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  # Which server this policy applies to
+  server:
+    name: backend-api-server
+  
+  # Who is allowed to connect
+  client:
+    # Allow from ecommerce namespace (frontend)
+    meshTLS:
+      serviceAccounts:
+        - name: ecommerce-frontend
+          namespace: ecommerce
+---
+# Authorization policy: Allow cross-cluster access from DR
+apiVersion: policy.linkerd.io/v1alpha1
+kind: ServerAuthorization
+metadata:
+  name: dr-cluster-to-backend
+  namespace: backend
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  server:
+    name: backend-api-server
+  
+  client:
+    # Allow from linkerd gateway (for multi-cluster traffic)
+    meshTLS:
+      serviceAccounts:
+        - name: linkerd-gateway
+          namespace: linkerd-multicluster
+---
+# Server for ecommerce frontend
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: ecommerce-frontend-server
+  namespace: ecommerce
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  podSelector:
+    matchLabels:
+      app: ecommerce-frontend
+  port: http
+  proxyProtocol: HTTP/1
+---
+# Authorization: Allow ingress controller to reach frontend
+apiVersion: policy.linkerd.io/v1alpha1
+kind: ServerAuthorization
+metadata:
+  name: ingress-to-frontend
+  namespace: ecommerce
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  server:
+    name: ecommerce-frontend-server
+  
+  client:
+    # Allow from ingress namespace
+    meshTLS:
+      serviceAccounts:
+        - name: nginx-ingress
+          namespace: ingress-nginx
+    
+    # Also allow unauthenticated (for external ingress)
+    unauthenticated: true
+---
+# Authorization: Allow cross-cluster frontend access
+apiVersion: policy.linkerd.io/v1alpha1
+kind: ServerAuthorization
+metadata:
+  name: dr-cluster-to-frontend
+  namespace: ecommerce
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  server:
+    name: ecommerce-frontend-server
+  
+  client:
+    meshTLS:
+      serviceAccounts:
+        - name: linkerd-gateway
+          namespace: linkerd-multicluster
+---
+# Default deny policy (optional, for strict zero-trust)
+apiVersion: policy.linkerd.io/v1alpha1
+kind: ServerAuthorization
+metadata:
+  name: default-deny
+  namespace: backend
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    # Disabled by default - enable for strict security
+    argocd.argoproj.io/sync-options: "Prune=false"
+spec:
+  server:
+    selector:
+      matchLabels:
+        app: backend-api
+  
+  # Empty client section = deny all
+  client: {}
+---
+# ConfigMap documenting authorization policies
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authorization-policies
+  namespace: linkerd-multicluster
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  README.md: |
+    # Linkerd Authorization Policies
+    
+    ## Policy Model
+    
+    1. **Server**: Defines a logical server (pods + port)
+    2. **ServerAuthorization**: Defines who can access the server
+    
+    ## Current Policies
+    
+    ### Backend API
+    - Server: backend-api-server (port: http)
+    - Allowed clients:
+      - ecommerce-frontend (same cluster)
+      - linkerd-gateway (cross-cluster)
+    
+    ### Ecommerce Frontend
+    - Server: ecommerce-frontend-server (port: http)
+    - Allowed clients:
+      - nginx-ingress (for external traffic)
+      - linkerd-gateway (cross-cluster)
+      - unauthenticated (for public access)
+    
+    ## Security Model
+    
+    - Default: Allow all (Linkerd default)
+    - With policies: Explicit allow (recommended)
+    - With default-deny: Zero-trust (strictest)
+    
+    ## Cross-Cluster Security
+    
+    All cross-cluster traffic:
+    1. Goes through linkerd-gateway
+    2. Is encrypted with mTLS
+    3. Must be explicitly authorized
+    4. Is authenticated using service identity
+    
+    ## Testing Authorization
+    
+    ```bash
+    # Test from frontend to backend (should succeed)
+    kubectl exec -n ecommerce deploy/ecommerce-frontend -- \
+      curl http://backend-api.backend:8080/health
+    
+    # Test from unauthorized pod (should fail if policies enabled)
+    kubectl run -n default test --image=curlimages/curl --rm -it -- \
+      curl http://backend-api.backend:8080/health
+    ```
+    
+    ## Troubleshooting
+    
+    ```bash
+    # Check if policies are applied
+    kubectl get server,serverauthorization -A
+    
+    # View policy status
+    linkerd viz authz -n backend deploy/backend-api
+    
+    # Check denied requests
+    linkerd viz tap -n backend deploy/backend-api | grep DENIED
+    ```

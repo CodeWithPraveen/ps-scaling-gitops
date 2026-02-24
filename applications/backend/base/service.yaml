@@ -1,0 +1,12 @@
+# Service for the backend API
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-api
+spec:
+  selector:
+    app: backend-api
+  ports:
+  - port: 80
+    targetPort: 8080
+  type: ClusterIP

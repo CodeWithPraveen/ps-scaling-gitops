@@ -1,0 +1,7 @@
+# Production environment patches
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-api
+spec:
+  replicas: 4
