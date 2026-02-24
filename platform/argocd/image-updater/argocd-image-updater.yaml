@@ -15,7 +15,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/CodeWithPraveen/ps-scaling-gitops-tmp
+    repoURL: https://github.com/CodeWithPraveen/ps-scaling-gitops
     targetRevision: HEAD
     path: applications/backend/base
   destination:
